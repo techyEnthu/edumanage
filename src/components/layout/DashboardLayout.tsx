@@ -48,28 +48,29 @@ const NAV_ITEMS: NavItem[] = [
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, loginAsRole, logout } = useAuth();
-  const { isRefreshing, triggerRefresh } = useData();
+  const { user, isLoading, logout } = useAuth();
+  const { isRefreshing, triggerRefresh, pushToast } = useData();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const activeRole: UserRole = user?.role ?? "admin";
-  const displayName = user?.name ?? "Vikram Malhotra";
-  const displayEmail = user?.email ?? "admin@edumanage.in";
-  const displayInitials = user?.avatarInitials ?? "VM";
+  const displayName = user?.name ?? (isLoading ? "Loading account…" : "Administrator");
+  const displayEmail = user?.email ?? "";
+  const displayInitials = user?.avatarInitials ?? "A";
 
   const visibleNav = NAV_ITEMS.filter((item) => item.roles.includes(activeRole));
 
-  const handleRoleSwitch = (role: UserRole) => {
-    loginAsRole(role);
-    setMobileOpen(false);
-    if (role === "admin") router.push("/dashboard");
-    else if (role === "teacher") router.push("/teacher-dashboard");
-    else router.push("/student-dashboard");
-  };
-
-  const handleLogout = () => {
-    logout();
-    router.push("/login");
+  const handleLogout = async () => {
+    const result = await logout();
+    if (!result.ok) {
+      pushToast({
+        title: "Unable to sign out",
+        description: result.error,
+        variant: "error",
+      });
+      return;
+    }
+    router.replace("/login");
+    router.refresh();
   };
 
   const SidebarContent = (
@@ -97,29 +98,15 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         </button>
       </div>
 
-      {/* Role Switcher for Demo */}
+      {/* Authenticated workspace */}
       <div className="px-4 pt-4 pb-2">
         <div className="rounded-xl bg-slate-800/70 p-2 border border-slate-700/60">
           <p className="px-1.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Demo View Role
+            Signed in as
           </p>
-          <div className="grid grid-cols-3 gap-1">
-            {(["admin", "teacher", "student"] as UserRole[]).map((role) => (
-              <button
-                key={role}
-                type="button"
-                onClick={() => handleRoleSwitch(role)}
-                className={cn(
-                  "rounded-lg py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer",
-                  activeRole === role
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-slate-400 hover:bg-slate-700/70 hover:text-white"
-                )}
-              >
-                {role}
-              </button>
-            ))}
-          </div>
+          <p className="rounded-lg bg-indigo-600 px-2 py-1.5 text-center text-xs font-medium capitalize text-white">
+            {activeRole}
+          </p>
         </div>
       </div>
 

@@ -2,6 +2,9 @@
   "name": "edumanage",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,6 +13,8 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.20",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^1.92.0",
     "next": "16.5.1",
     "react": "19.3.1",

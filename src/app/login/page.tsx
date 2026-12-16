@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -17,58 +18,58 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useData } from "@/lib/data-context";
-import { DEMO_USERS } from "@/data/mock-data";
-import { UserRole } from "@/types";
+import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 
 const loginSchema = z.object({
   email: z.string().email("Please enter a valid institute email address"),
   password: z.string().min(4, "Password must be at least 4 characters"),
-  rememberMe: z.boolean().optional(),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+          Loading sign in...
+        </div>
+      }
+    >
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { login } = useAuth();
   const { pushToast } = useData();
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<UserRole>("admin");
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(
+    searchParams.get("authError") === "confirmation"
+      ? "The confirmation link is invalid or expired. Please try again."
+      : null
+  );
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [isSendingReset, setIsSendingReset] = useState(false);
 
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: {
-      email: DEMO_USERS.admin.email,
-      password: "demo1234",
-      rememberMe: true,
-    },
   });
-
-  const handleQuickFill = (role: UserRole) => {
-    setSelectedRole(role);
-    setValue("email", DEMO_USERS[role].email, { shouldValidate: true });
-    setValue("password", "demo1234", { shouldValidate: true });
-    setAuthError(null);
-  };
 
   const onSubmit = async (values: LoginFormValues) => {
     setAuthError(null);
-    const result = await login(
-      values.email,
-      values.password,
-      selectedRole,
-      Boolean(values.rememberMe)
-    );
+    const result = await login(values.email, values.password);
     if (!result.ok || !result.user) {
       setAuthError(result.error ?? "Authentication failed.");
       return;
@@ -80,21 +81,37 @@ export default function LoginPage() {
       variant: "success",
     });
 
-    if (result.user.role === "teacher") router.push("/teacher-dashboard");
-    else if (result.user.role === "student") router.push("/student-dashboard");
-    else router.push("/dashboard");
+    router.push("/dashboard");
   };
 
-  const handleForgotSubmit = (e: React.FormEvent) => {
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail.trim()) return;
-    setForgotOpen(false);
-    pushToast({
-      title: "Reset link sent",
-      description: `Password recovery instructions sent to ${resetEmail}.`,
-      variant: "info",
-    });
-    setResetEmail("");
+    setResetError(null);
+    setIsSendingReset(true);
+    try {
+      const { error } = await createClient().auth.resetPasswordForEmail(resetEmail.trim(), {
+        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      });
+      if (error) {
+        setResetError(error.message);
+        return;
+      }
+
+      setForgotOpen(false);
+      pushToast({
+        title: "Reset link sent",
+        description: `Password recovery instructions sent to ${resetEmail.trim()}.`,
+        variant: "info",
+      });
+      setResetEmail("");
+    } catch (error) {
+      setResetError(
+        error instanceof Error ? error.message : "Unable to send password recovery instructions."
+      );
+    } finally {
+      setIsSendingReset(false);
+    }
   };
 
   return (
@@ -170,29 +187,8 @@ export default function LoginPage() {
                 Sign in to your account
               </h2>
               <p className="text-sm text-slate-500">
-                Choose a demo role or enter your institute credentials.
+                Sign in with your institute administrator account.
               </p>
-            </div>
-
-            {/* Quick Role Selector */}
-            <div className="mt-5">
-              <p className="text-xs font-medium text-slate-500 mb-2">Quick Demo Login As</p>
-              <div className="grid grid-cols-3 gap-2">
-                {(["admin", "teacher", "student"] as UserRole[]).map((role) => (
-                  <button
-                    key={role}
-                    type="button"
-                    onClick={() => handleQuickFill(role)}
-                    className={`rounded-xl border px-3 py-2 text-xs font-semibold capitalize transition-all cursor-pointer ${
-                      selectedRole === role
-                        ? "border-indigo-600 bg-indigo-50 text-indigo-700 shadow-2xs"
-                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    {role}
-                  </button>
-                ))}
-              </div>
             </div>
 
             {authError && (
@@ -246,15 +242,7 @@ export default function LoginPage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-0.5">
-                <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    {...register("rememberMe")}
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  Remember me
-                </label>
+              <div className="flex justify-end pt-0.5">
                 <button
                   type="button"
                   onClick={() => setForgotOpen(true)}
@@ -275,6 +263,13 @@ export default function LoginPage() {
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </form>
+
+            <p className="mt-5 text-center text-xs text-slate-500">
+              New to EduManage?{" "}
+              <Link href="/signup" className="font-semibold text-indigo-600 hover:text-indigo-700">
+                Create an administrator account
+              </Link>
+            </p>
           </div>
         </div>
       </div>
@@ -282,12 +277,20 @@ export default function LoginPage() {
       {/* Forgot Password Modal */}
       <Modal
         isOpen={forgotOpen}
-        onClose={() => setForgotOpen(false)}
+        onClose={() => {
+          setForgotOpen(false);
+          setResetError(null);
+        }}
         title="Reset your password"
         subtitle="Enter your registered institute email to receive a reset link."
         size="sm"
       >
         <form onSubmit={handleForgotSubmit} className="space-y-4">
+          {resetError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+              {resetError}
+            </div>
+          )}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Registered Email
@@ -302,10 +305,16 @@ export default function LoginPage() {
             />
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setForgotOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setForgotOpen(false);
+                setResetError(null);
+              }}
+            >
               Cancel
             </Button>
-            <Button type="submit" variant="secondary">
+            <Button type="submit" variant="secondary" isLoading={isSendingReset}>
               Send Reset Link
             </Button>
           </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -19,10 +19,12 @@ import { StatCard } from "@/components/ui/StatCard";
 import { Button } from "@/components/ui/Button";
 import { Badge, getStatusBadgeVariant } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
-import { EmptyState } from "@/components/ui/StateViews";
+import { EmptyState, ErrorState } from "@/components/ui/StateViews";
 import { useData } from "@/lib/data-context";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { FeeRecord } from "@/types";
+import { listCourses } from "../courses/actions";
+import type { CourseRecord } from "../courses/actions";
 
 const paymentSchema = z.object({
   amount: z.coerce.number().min(100, "Minimum payment amount is ₹100"),
@@ -34,7 +36,11 @@ const paymentSchema = z.object({
 type PaymentFormValues = z.infer<typeof paymentSchema>;
 
 export default function FeesPage() {
-  const { fees, students, courses, recordPayment } = useData();
+  const { fees, students, recordPayment } = useData();
+  const [courses, setCourses] = useState<CourseRecord[]>([]);
+  const [isLoadingCourses, setIsLoadingCourses] = useState(true);
+  const [courseLoadError, setCourseLoadError] = useState<string | null>(null);
+  const [courseLoadAttempt, setCourseLoadAttempt] = useState(0);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [historyRecord, setHistoryRecord] = useState<FeeRecord | null>(null);
@@ -49,6 +55,32 @@ export default function FeesPage() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolver: zodResolver(paymentSchema) as any,
   });
+
+  useEffect(() => {
+    let active = true;
+    void listCourses()
+      .then((result) => {
+        if (!active) return;
+        if (!result.ok) {
+          setCourseLoadError(result.error);
+        } else {
+          setCourses(result.data);
+          setCourseLoadError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setCourseLoadError(error instanceof Error ? error.message : "Unable to load courses.");
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingCourses(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [courseLoadAttempt]);
 
   const filtered = useMemo(() => {
     return fees.filter((f) => {
@@ -93,6 +125,24 @@ export default function FeesPage() {
           title="Fees & Billing"
           description="Track student tuition invoices, due dates, pending balances, and payment history."
         />
+
+        <div
+          role="note"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+        >
+          Course names are loaded from Supabase. Fee invoices, payment changes, and student details
+          on this page still use demo data and are not persisted.
+        </div>
+        {courseLoadError && (
+          <ErrorState
+            message={courseLoadError}
+            onRetry={() => {
+              setCourseLoadError(null);
+              setIsLoadingCourses(true);
+              setCourseLoadAttempt((attempt) => attempt + 1);
+            }}
+          />
+        )}
 
         {/* Summary KPIs */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -168,7 +218,7 @@ export default function FeesPage() {
                 <tbody className="divide-y divide-slate-100">
                   {filtered.map((record) => {
                     const student = students.find((s) => s.id === record.studentId);
-                    const course = courses.find((c) => c.id === record.courseId);
+                    const course = courses.find((item) => item.id === record.courseId);
                     const balance = Math.max(0, record.totalAmount - record.paidAmount);
                     return (
                       <tr key={record.id} className="hover:bg-slate-50/70">
@@ -182,7 +232,12 @@ export default function FeesPage() {
                           <p className="text-xs text-slate-500">{student?.admissionNumber}</p>
                         </td>
                         <td className="px-5 py-3.5 text-xs text-slate-700">
-                          {course?.title ?? "—"}
+                          {course?.name ??
+                            (isLoadingCourses
+                              ? "Loading course..."
+                              : courseLoadError
+                                ? "Course data unavailable"
+                                : "No matching institute course")}
                         </td>
                         <td className="px-5 py-3.5 text-xs">
                           <span className="font-bold text-slate-900">

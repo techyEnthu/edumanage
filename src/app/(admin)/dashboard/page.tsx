@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Area,
@@ -33,27 +33,62 @@ import { ErrorState, LoadingState } from "@/components/ui/StateViews";
 import { ATTENDANCE_CHART_DATA, ENROLLMENT_CHART_DATA } from "@/data/mock-data";
 import { useData } from "@/lib/data-context";
 import { formatCurrency } from "@/lib/utils";
+import { listCourses } from "../courses/actions";
+import { listBatches } from "../batches/actions";
 
 export default function AdminDashboardPage() {
   const {
     students,
     teachers,
-    courses,
-    batches,
     fees,
     activities,
     isRefreshing,
     simulatedError,
     triggerRefresh,
   } = useData();
+  const [courseCount, setCourseCount] = useState<number | null>(null);
+  const [batchCount, setBatchCount] = useState<number | null>(null);
+  const [referenceDataError, setReferenceDataError] = useState<string | null>(null);
+  const [isLoadingReferenceData, setIsLoadingReferenceData] = useState(true);
+  const [referenceLoadAttempt, setReferenceLoadAttempt] = useState(0);
 
   const totalCollected = fees.reduce((acc, f) => acc + f.paidAmount, 0);
   const totalPending = fees.reduce(
     (acc, f) => acc + Math.max(0, f.totalAmount - f.paidAmount),
     0
   );
-  const activeCourses = courses.filter((c) => c.status === "Active").length;
-  const activeBatches = batches.filter((b) => b.status !== "Completed").length;
+  useEffect(() => {
+    let active = true;
+    void Promise.all([listCourses(), listBatches()])
+      .then(([courseResult, batchResult]) => {
+        if (!active) return;
+        if (!courseResult.ok) {
+          setReferenceDataError(courseResult.error);
+          return;
+        }
+        if (!batchResult.ok) {
+          setReferenceDataError(batchResult.error);
+          return;
+        }
+        setCourseCount(courseResult.data.length);
+        setBatchCount(batchResult.data.length);
+        setReferenceDataError(null);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setReferenceDataError(
+            error instanceof Error ? error.message : "Unable to load courses and batches."
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingReferenceData(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [referenceLoadAttempt]);
 
   return (
     <DashboardLayout>
@@ -79,8 +114,26 @@ export default function AdminDashboardPage() {
           }
         />
 
+        <p
+          role="note"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900"
+        >
+          Course and batch totals are loaded from Supabase. Student, teacher, fee, activity, and
+          chart data on this dashboard still use the demo data provider.
+        </p>
+
         {simulatedError && (
           <ErrorState message={simulatedError} onRetry={triggerRefresh} />
+        )}
+        {referenceDataError && (
+          <ErrorState
+            message={referenceDataError}
+            onRetry={() => {
+              setReferenceDataError(null);
+              setIsLoadingReferenceData(true);
+              setReferenceLoadAttempt((attempt) => attempt + 1);
+            }}
+          />
         )}
 
         {isRefreshing ? (
@@ -107,15 +160,15 @@ export default function AdminDashboardPage() {
               />
               <StatCard
                 label="Total Courses"
-                value={courses.length}
-                subtitle={`${activeCourses} active programs`}
+                value={isLoadingReferenceData ? "…" : (courseCount ?? "—")}
+                subtitle="Institute courses"
                 icon={BookOpen}
                 accent="sky"
               />
               <StatCard
                 label="Total Batches"
-                value={batches.length}
-                subtitle={`${activeBatches} running or upcoming`}
+                value={isLoadingReferenceData ? "…" : (batchCount ?? "—")}
+                subtitle="Institute batches"
                 icon={Layers}
                 accent="indigo"
               />
